@@ -349,7 +349,7 @@ func TestWizardInteractiveInstallDefaultSkill(t *testing.T) {
 	restore := setEnvAndCwd(t, map[string]string{"HOME": home}, project)
 	defer restore()
 
-	in := strings.NewReader("1\n\nn\n3\n")
+	in := strings.NewReader("1\n\nm\n3\n")
 	var out bytes.Buffer
 	if err := runWizardInteractive(&out, in, false); err != nil {
 		t.Fatal(err)

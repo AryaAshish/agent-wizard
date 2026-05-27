@@ -16,77 +16,89 @@ func runWizardInteractive(stdout io.Writer, stdin io.Reader, requireTTY bool) er
 		fmt.Fprintln(stdout, "wizard requires an interactive terminal (TTY). Example: agent-wizard add pr-review --source community")
 		return nil
 	}
-	sc := bufio.NewScanner(stdin)
+	rd := bufio.NewReader(stdin)
 	for {
 		fmt.Fprintln(stdout, "")
 		fmt.Fprintln(stdout, "1) Install a community skill")
 		fmt.Fprintln(stdout, "2) Add team repo (Git)")
 		fmt.Fprintln(stdout, "3) Exit")
 		fmt.Fprint(stdout, "Choose [1-3]: ")
-		if !sc.Scan() {
-			if err := sc.Err(); err != nil {
-				return err
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			if err == io.EOF {
+				return nil
 			}
+			return err
+		}
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		lineLower := strings.ToLower(line)
+		if lineLower == "" || lineLower == "q" || lineLower == "3" {
 			return nil
 		}
-		line := strings.TrimSpace(strings.ToLower(sc.Text()))
-		if line == "" || line == "q" || line == "3" {
-			return nil
-		}
-		switch line {
+		switch lineLower {
 		case "1":
-			wizardInstallLoop(stdout, sc)
+			if wizardInstallLoop(stdout, stdin, rd) {
+				return nil
+			}
 		case "2":
-			wizardAddTeamRepo(stdout, sc)
+			wizardAddTeamRepo(stdout, rd)
 		default:
 			fmt.Fprintln(stdout, "Enter 1, 2, 3, q, or empty to exit.")
 		}
 	}
 }
 
-func wizardInstallLoop(stdout io.Writer, sc *bufio.Scanner) {
+// wizardInstallLoop returns true if user chose quit from picker.
+func wizardInstallLoop(stdout io.Writer, stdin io.Reader, rd *bufio.Reader) (quitWizard bool) {
 	for {
-		fmt.Fprint(stdout, "Install a skill (press Enter for pr-review): ")
-		if !sc.Scan() {
-			return
-		}
-		skill := strings.TrimSpace(sc.Text())
-		if skill == "" {
-			skill = "pr-review"
-		}
-		if err := runAdd([]string{skill, "--source", "community"}, stdout); err != nil {
-			fmt.Fprintf(stdout, "error: %v\n", err)
-			fmt.Fprintln(stdout, "hint: agent-wizard list --source-name community")
+		ids, err := wizardCommunitySkillIDs()
+		if err != nil {
+			fmt.Fprintf(stdout, "error listing skills: %v\n", err)
 			fmt.Fprint(stdout, "Press Enter to continue... ")
-			_ = sc.Scan()
-			return
+			_, _ = rd.ReadString('\n')
+			return false
 		}
-		fmt.Fprint(stdout, "Install another? (y/n): ")
-		if !sc.Scan() {
-			return
+		skill, act, err := pickCommunitySkill(stdout, stdin, rd, ids)
+		if err != nil {
+			fmt.Fprintf(stdout, "error: %v\n", err)
+			fmt.Fprint(stdout, "Press Enter to continue... ")
+			_, _ = rd.ReadString('\n')
+			return false
 		}
-		a := strings.TrimSpace(strings.ToLower(sc.Text()))
-		if a != "y" && a != "yes" {
-			return
+		switch act {
+		case pickQuit:
+			return true
+		case pickMainMenu:
+			return false
+		case pickSelected:
+			if err := runAdd([]string{skill, "--source", "community"}, stdout); err != nil {
+				fmt.Fprintf(stdout, "error: %v\n", err)
+				fmt.Fprintln(stdout, "hint: agent-wizard list --source-name community")
+				fmt.Fprint(stdout, "Press Enter to continue... ")
+				_, _ = rd.ReadString('\n')
+				continue
+			}
 		}
 	}
 }
 
-func wizardAddTeamRepo(stdout io.Writer, sc *bufio.Scanner) {
+func wizardAddTeamRepo(stdout io.Writer, rd *bufio.Reader) {
 	fmt.Fprint(stdout, "Source name (e.g. my-team): ")
-	if !sc.Scan() {
+	line, err := rd.ReadString('\n')
+	if err != nil {
 		return
 	}
-	name := strings.TrimSpace(sc.Text())
+	name := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 	if name == "" {
 		fmt.Fprintln(stdout, "name required")
 		return
 	}
 	fmt.Fprint(stdout, "Git URL: ")
-	if !sc.Scan() {
+	line, err = rd.ReadString('\n')
+	if err != nil {
 		return
 	}
-	url := strings.TrimSpace(sc.Text())
+	url := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 	if url == "" {
 		fmt.Fprintln(stdout, "URL required")
 		return
@@ -94,6 +106,6 @@ func wizardAddTeamRepo(stdout io.Writer, sc *bufio.Scanner) {
 	if err := runSources([]string{"add", "--name", name, "--kind", "git", "--git-url", url}, stdout); err != nil {
 		fmt.Fprintf(stdout, "error: %v\n", err)
 		fmt.Fprint(stdout, "Press Enter to continue... ")
-		_ = sc.Scan()
+		_, _ = rd.ReadString('\n')
 	}
 }
